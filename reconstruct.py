@@ -13,7 +13,8 @@ import dense
 from photos import WORK, mark_masks, photo_files, prepare, read_image, write_png
 
 
-def sparse(work, max_size, threads, seed):
+def sparse(work, max_size, threads, seed, sift_first_octave=0,
+           sift_peak_threshold=None, low_overlap=False):
     images = work / "images"
     originals = photo_files(work)
     names = [p.relative_to(images).as_posix() for p in originals]
@@ -36,7 +37,9 @@ def sparse(work, max_size, threads, seed):
         colmap.set_random_seed(seed)
     reader = colmap.ImageReaderOptions(camera_model="SIMPLE_RADIAL", mask_path=str(masks))
     extraction = colmap.FeatureExtractionOptions(max_image_size=max_size, num_threads=threads)
-    extraction.sift.first_octave = 0
+    extraction.sift.first_octave = sift_first_octave
+    if sift_peak_threshold is not None:
+        extraction.sift.peak_threshold = sift_peak_threshold
     colmap.extract_features(database, images, image_names=names,
                             camera_mode=colmap.CameraMode.PER_FOLDER, reader_options=reader,
                             extraction_options=extraction, device=colmap.Device.cpu)
@@ -45,6 +48,13 @@ def sparse(work, max_size, threads, seed):
     options = colmap.IncrementalPipelineOptions(min_model_size=5, num_threads=threads)
     if seed is not None:
         options.random_seed = seed
+    if low_overlap:
+        options.min_num_matches = 10
+        options.mapper.init_min_num_inliers = 36
+        options.mapper.init_min_tri_angle = 6.0
+        options.mapper.abs_pose_min_num_inliers = 12
+        options.mapper.abs_pose_min_inlier_ratio = 0.12
+        options.mapper.max_reg_trials = 6
     options.triangulation.ignore_two_view_tracks = False
     models = colmap.incremental_mapping(database, images, models_dir, options=options)
     if not models:
@@ -157,6 +167,10 @@ def main():
     sfm.add_argument("--max-size", type=int, default=2400)
     sfm.add_argument("--threads", type=int, default=1)
     sfm.add_argument("--seed", type=int, help="seed for PyCOLMAP and incremental mapping")
+    sfm.add_argument("--sift-first-octave", type=int, choices=(-1, 0), default=0)
+    sfm.add_argument("--sift-peak-threshold", type=float)
+    sfm.add_argument("--low-overlap", action="store_true",
+                     help="permit registration with fewer inliers and smaller triangulation angles")
     stereo = stages.add_parser("dense")
     stereo.add_argument("--model", type=int, default=0)
     stereo.add_argument("--max-size", type=int, default=1600)
@@ -176,7 +190,10 @@ def main():
                 parser.error("Sparse extraction needs --max-size >= 256 and --threads >= 1.")
             if args.seed is not None and not 0 <= args.seed <= 2**31 - 1:
                 parser.error("Use a seed between 0 and 2147483647.")
-            sparse(args.work, args.max_size, args.threads, args.seed)
+            if args.sift_peak_threshold is not None and not 0 < args.sift_peak_threshold < 1:
+                parser.error("--sift-peak-threshold must be between 0 and 1.")
+            sparse(args.work, args.max_size, args.threads, args.seed,
+                   args.sift_first_octave, args.sift_peak_threshold, args.low_overlap)
         else:
             if (args.model < 0 or args.max_size < 256 or args.disparities < 16
                     or args.disparities % 16 or min(args.neighbors, args.stride, args.support) < 1):

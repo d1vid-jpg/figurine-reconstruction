@@ -17,6 +17,10 @@ python reproduce_demo.py
 
 也可以查看 GitHub 的 **Actions → CPU reconstruction**。每次推送和 PR 都会运行同一验证，并附上点云、网格和过渡帧。合成场景用于验证代码。复跑报告中的手办实拍实验和 3DGS 训练所需数据见[复现说明](REPRODUCIBILITY.md)。
 
+## 从 137 张实拍原图重建
+
+[全量联合重建](experiments/figurine-3dgs/JOINT.md)提供原图校验、四个相机组、掩膜生成、联合 SfM、稠密点云和网格的一键入口。
+
 ## 复现实拍 3DGS
 
 使用归档的 119 张已注册照片及联合位姿、掩膜、稠密点云和分割权重，可以重训普通、高清和自适应模型。输入清单、Windows CUDA 环境及运行命令见[实拍 3DGS 复现说明](experiments/figurine-3dgs/README.md)。

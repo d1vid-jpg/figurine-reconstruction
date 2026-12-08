@@ -6,7 +6,7 @@
 | 查看随附的手办 3DGS | `models/figurine-3dgs-adaptive.ply` | 可直接用 SuperSplat 查看；脚本查验 70,891 个基元和 PLY 二进制数据 |
 | 用自己的照片训练新 3DGS | 已注册的 COLMAP 位姿、原图、掩膜和兼容 CUDA 环境 | `gaussian.py` 调用 Nerfstudio Splatfacto。CUDA 训练结果取决于数据和环境 |
 | 用归档输入重训实拍 3DGS | 119 张已注册原图、相机位姿、掩膜、稠密点云、分割权重及 Windows CUDA 环境 | [实拍 3DGS 复现说明](experiments/figurine-3dgs/README.md)提供原始训练与导出入口、输入校验及三个版本的验证脚本 |
-| 复跑报告中的 137 张联合实验 | 原始实验数据、完整参数与原始脚本 | 完整联合 SfM、稠密融合和网格仍缺少原始项目及参数；现有联合结果可作为 3DGS 输入 |
+| 从 137 张原图重新联合重建 | 137 张原图、80 张掩膜和分割权重 | [全量联合重建](experiments/figurine-3dgs/JOINT.md)重新估计位姿并生成点云和网格；历史结果仍缺原始 COLMAP 项目及融合参数 |
 
 ## 公开示例的验收条件
 
