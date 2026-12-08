@@ -12,3 +12,9 @@ data/
 !/models/figurine-3dgs-adaptive.ply
 .env
 .env.*
+
+/runs/
+!/experiments/figurine-3dgs/work/
+/experiments/figurine-3dgs/work/*
+!/experiments/figurine-3dgs/work/*.py
+!/experiments/figurine-3dgs/work/gs_view_template.html

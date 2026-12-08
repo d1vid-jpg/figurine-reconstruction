@@ -5,7 +5,8 @@
 | 公开 CPU 流程 | 仓库代码、Python 3.12、`requirements-repro.txt` | `python reproduce_demo.py` 生成 9 张合成图，实际执行 SfM、稠密点云、平面过渡和网格 |
 | 查看随附的手办 3DGS | `models/figurine-3dgs-adaptive.ply` | 可直接用 SuperSplat 查看；脚本查验 70,891 个基元和 PLY 二进制数据 |
 | 用自己的照片训练新 3DGS | 已注册的 COLMAP 位姿、原图、掩膜和兼容 CUDA 环境 | `gaussian.py` 调用 Nerfstudio Splatfacto。CUDA 训练结果取决于数据和环境 |
-| 复跑报告中的 137 张联合实验 | 原始实验数据、完整参数与原始脚本 | 当前只随附结果摘要和 3DGS 导出，无法逐项重算报告中的计数、网格和评分 |
+| 用归档输入重训实拍 3DGS | 119 张已注册原图、相机位姿、掩膜、稠密点云、分割权重及 Windows CUDA 环境 | [实拍 3DGS 复现说明](experiments/figurine-3dgs/README.md)提供原始训练与导出入口、输入校验及三个版本的验证脚本 |
+| 复跑报告中的 137 张联合实验 | 原始实验数据、完整参数与原始脚本 | 完整联合 SfM、稠密融合和网格仍缺少原始项目及参数；现有联合结果可作为 3DGS 输入 |
 
 ## 公开示例的验收条件
 
