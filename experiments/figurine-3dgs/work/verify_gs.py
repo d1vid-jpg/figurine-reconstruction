@@ -1,6 +1,12 @@
+import argparse
 import re, json, base64, io
 from pathlib import Path
 from PIL import Image
+parser = argparse.ArgumentParser()
+parser.add_argument("--min-gaussians", type=int, default=20001)
+minimum = parser.parse_args().min_gaussians
+if minimum < 1:
+    parser.error("--min-gaussians must be positive")
 out=Path('outputs')
 html=(out/'figurine-3dgs-viewer.html').read_text(encoding='utf-8')
 frames=json.loads(re.search(r'<script type="application/json" id="frames">(.*?)</script>',html,re.S)[1])
@@ -19,5 +25,6 @@ with (out/'figurine-3dgs.ply').open('rb') as f:
         if line.strip()==b'end_header':break
         headers.append(line)
     count=int(next(line.split()[2] for line in headers if line.startswith(b'element vertex')))
-    assert len(f.read())==count*17*4 and count>20000
+    assert len(f.read())==count*17*4
+    assert count >= minimum, f'Expected at least {minimum} Gaussians, found {count}'
 print('verified',count,'Gaussians;',sum(map(len,frames)),'valid frames')

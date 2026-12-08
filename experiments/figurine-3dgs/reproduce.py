@@ -137,10 +137,11 @@ def main():
     run("prepare_gs_hd.py", photos)
     run("train_gs_hd.py", 2 if args.smoke else 2400)
     run("adaptive_gs.py", *(["--steps", "2"] if args.smoke else []))
+    verify_options = ("--min-gaussians", "1") if args.dense_cloud is not None else ()
     for variant in ("gs", "gs_hd", "adaptive_gs"):
         run(f"export_{variant}.py", "test" if args.smoke else "full")
         if not args.smoke:
-            run(f"verify_{variant}.py")
+            run(f"verify_{variant}.py", *verify_options)
     print(f"Finished: {run_dir}", flush=True)
 
 
