@@ -4,6 +4,19 @@
 
 ![手办的 3DGS 渲染，深色背景下可见头发、飘带、腿部和圆形底座](assets/figurine-preview.jpg)
 
+## 一条命令验证公开流程
+
+使用 Python 3.12，在仓库根目录执行：
+
+```shell
+python -m pip install -r requirements-repro.txt
+python reproduce_demo.py
+```
+
+脚本用固定随机种子生成 9 张有已知拍摄布局的合成图和掩膜，按两组相机目录组织，并运行 SfM、稠密点云、平面过渡和 Poisson 网格。每步都会实际执行。结果保存在 `work/reproduction-demo`，其中 `verification.json` 记录注册数、点数、网格面数和 3DGS 成品的 SHA-256。重新运行时，用 `--output work/reproduction-demo-2` 选择新目录。不同平台的数值结果可能略有差异，脚本会自动检查输出是否达到最低条件。
+
+也可以查看 GitHub 的 **Actions → CPU reconstruction**。每次推送和 PR 都会运行同一验证，并附上点云、网格和过渡帧。合成场景用于验证代码。复跑报告中的手办实拍实验和 3DGS 训练所需数据见[复现说明](REPRODUCIBILITY.md)。
+
 ## 实验结果
 
 下列结果摘自课程实验报告。两次实验采用各自的输入分辨率和视角范围。
@@ -57,6 +70,14 @@ python mesh.py work/opencv_0_1200/figurine_stride3_support2.ply work/figurine-me
 
 脚本先做体素下采样、估计并统一法线方向，再进行 Poisson 重建。最后用顶点密度和到观测点的距离剔除低支撑面。输出保留顶点颜色。遮挡或反光区域仍可能出现开口。
 
+## 生成两张照片之间的过渡
+
+```shell
+python transition.py work/opencv_0_1200/undistorted work/transition --frames 5
+```
+
+默认选共同三维点最多的一对。也可用 `--views main/old.jpg main/new.jpg` 指定两张已注册的照片。程序以共同三维点的中位位置为平面锚点，对相机做插值，将两张去畸变图重投影到同一中间视角后混合。输出的五帧适合对照 Photo Tourism 的平面代理方法。跨深度结构仍可能出现重影。
+
 ## 训练并导出新的 3DGS
 
 在独立的 CUDA 环境按 [Nerfstudio 安装文档](https://docs.nerf.studio/quickstart/installation.html) 配置 NVIDIA 驱动、PyTorch 和 Nerfstudio 1.1.5。确保 PyTorch 与 gsplat 的 CUDA 构建支持所用显卡。激活该环境后，在仓库根目录运行：
@@ -75,6 +96,7 @@ python gaussian.py --work work --model 0 --iterations 30000 --downscale 4
 | OpenCV | `photos.py`、`dense.py` | 掩膜编辑和图像重映射、极线校正、StereoSGBM、视差一致性检查 |
 | NumPy | `reconstruct.py`、`dense.py`、`mesh.py` | 投影与坐标变换、点筛选、体素融合和 PLY 二进制数据写入 |
 | Open3D | `mesh.py` | 体素下采样、法线估计、Poisson 曲面重建和弱支撑面过滤 |
+| PyCOLMAP / OpenCV | `transition.py` | 查询共享三维轨迹、插值相机位姿并做平面单应变换 |
 | Nerfstudio / gsplat | `gaussian.py` | 复用 COLMAP 模型，调用 Splatfacto 的 CUDA 训练及 3DGS PLY 导出 |
 | SuperSplat | 在线演示 | 实时加载和旋转查看已训练的 Gaussian PLY |
 
@@ -83,7 +105,7 @@ python gaussian.py --work work --model 0 --iterations 30000 --downscale 4
 - **稀疏重建**采用有掩膜的 SIFT、全量配对、引导匹配和增量 SfM。各镜头组共享组内内参。
 - **稠密重建**复用相机位姿，先去畸变并对齐掩膜，再做双目校正、StereoSGBM 和左右一致性检查。用稀疏结构约束空间范围，并按体素融合多个照片对的彩色点。
 - 仓库提供可用自有照片运行的 SfM、CPU 稠密流程、网格和 3DGS 入口，以及可直接查看的 3DGS 导出。课程报告中的原始照片、相机数据库、全量稠密点云、网格和原始 3DGS 训练工程未随仓库发布。
-- 公开脚本已用合成图验证 SfM 和稠密流程，9 张图全部注册，得到 41,388 个彩色稠密点。另用合成球面验证了 Poisson 网格。3DGS 入口已检查参数和导出路径，CUDA 训练尚未在该发布包上完整重跑。
+- 自动验证覆盖从合成照片到稠密点云、过渡帧和网格，并查验随附 3DGS 文件。3DGS 入口已检查参数和导出路径，CUDA 训练尚未在该发布包上完整重跑。
 
 ## 参考资料
 

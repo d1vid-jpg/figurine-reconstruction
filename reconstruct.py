@@ -13,7 +13,7 @@ import dense
 from photos import WORK, mark_masks, photo_files, prepare, read_image, write_png
 
 
-def sparse(work, max_size, threads):
+def sparse(work, max_size, threads, seed):
     images = work / "images"
     originals = photo_files(work)
     names = [p.relative_to(images).as_posix() for p in originals]
@@ -32,6 +32,8 @@ def sparse(work, max_size, threads):
     if database.exists() or (models_dir.exists() and any(models_dir.iterdir())):
         raise ValueError("Sparse output already exists. Use dense, or choose a fresh --work path.")
     models_dir.mkdir(exist_ok=True)
+    if seed is not None:
+        colmap.set_random_seed(seed)
     reader = colmap.ImageReaderOptions(camera_model="SIMPLE_RADIAL", mask_path=str(masks))
     extraction = colmap.FeatureExtractionOptions(max_image_size=max_size, num_threads=threads)
     extraction.sift.first_octave = 0
@@ -41,6 +43,8 @@ def sparse(work, max_size, threads):
     matching = colmap.FeatureMatchingOptions(num_threads=threads, guided_matching=True)
     colmap.match_exhaustive(database, matching_options=matching, device=colmap.Device.cpu)
     options = colmap.IncrementalPipelineOptions(min_model_size=5, num_threads=threads)
+    if seed is not None:
+        options.random_seed = seed
     options.triangulation.ignore_two_view_tracks = False
     models = colmap.incremental_mapping(database, images, models_dir, options=options)
     if not models:
@@ -152,6 +156,7 @@ def main():
     sfm = stages.add_parser("sparse")
     sfm.add_argument("--max-size", type=int, default=2400)
     sfm.add_argument("--threads", type=int, default=1)
+    sfm.add_argument("--seed", type=int, help="seed for PyCOLMAP and incremental mapping")
     stereo = stages.add_parser("dense")
     stereo.add_argument("--model", type=int, default=0)
     stereo.add_argument("--max-size", type=int, default=1600)
@@ -169,7 +174,9 @@ def main():
         elif args.stage == "sparse":
             if args.max_size < 256 or args.threads < 1:
                 parser.error("Sparse extraction needs --max-size >= 256 and --threads >= 1.")
-            sparse(args.work, args.max_size, args.threads)
+            if args.seed is not None and not 0 <= args.seed <= 2**31 - 1:
+                parser.error("Use a seed between 0 and 2147483647.")
+            sparse(args.work, args.max_size, args.threads, args.seed)
         else:
             if (args.model < 0 or args.max_size < 256 or args.disparities < 16
                     or args.disparities % 16 or min(args.neighbors, args.stride, args.support) < 1):
