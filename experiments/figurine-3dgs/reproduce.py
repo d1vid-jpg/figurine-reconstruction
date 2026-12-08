@@ -9,6 +9,7 @@ import sys
 
 PROJECT = Path(__file__).resolve().parent
 MANIFEST = PROJECT / "input-sha256.json"
+DENSE_ASSET = "outputs/figurine-joint-dense.ply"
 
 
 def verify(paths, hashes):
@@ -25,6 +26,43 @@ def verify(paths, hashes):
         raise SystemExit("\n".join(errors))
 
 
+def validate_dense(path):
+    """Check the binary XYZ/RGB layout expected by the 3DGS trainer."""
+    import numpy as np
+
+    expected = [
+        b"property float x", b"property float y", b"property float z",
+        b"property uchar red", b"property uchar green", b"property uchar blue",
+    ]
+    with path.open("rb") as stream:
+        header = []
+        for _ in range(100):
+            line = stream.readline(512).strip()
+            if line == b"end_header":
+                break
+            if not line:
+                raise ValueError("incomplete PLY header")
+            if not line.startswith((b"comment ", b"obj_info ")):
+                header.append(line)
+        else:
+            raise ValueError("missing PLY end_header")
+        if (header[:2] != [b"ply", b"format binary_little_endian 1.0"]
+                or len(header) != 9 or not header[2].startswith(b"element vertex ")
+                or header[3:] != expected):
+            raise ValueError("expected a binary little-endian PLY with XYZ floats and RGB bytes")
+        count = int(header[2].split()[-1])
+        size = path.stat().st_size - stream.tell()
+        if count < 1000 or size != count * 15:
+            raise ValueError("expected at least 1,000 vertices and a matching payload length")
+        dtype = np.dtype([("xyz", "<f4", (3,)), ("rgb", "u1", (3,))])
+        xyz = np.fromfile(stream, dtype=dtype)["xyz"]
+        if not np.isfinite(xyz).all() or not np.any(np.ptp(xyz, axis=0) > 0):
+            raise ValueError("point coordinates must be finite and have nonzero extent")
+        stream.seek(0)
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return {"vertices": count, "sha256": digest}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--photos", type=Path, required=True,
@@ -35,6 +73,8 @@ def main():
                         help="New folder for a run. Omit to verify inputs only.")
     parser.add_argument("--smoke", action="store_true",
                         help="Run all training stages and render one preview per model")
+    parser.add_argument("--dense-cloud", type=Path,
+                        help="Alternative XYZ/RGB PLY in the archived camera coordinate frame")
     args = parser.parse_args()
     if args.smoke and args.run_dir is None:
         parser.error("--smoke requires --run-dir")
@@ -43,8 +83,18 @@ def main():
     photos = args.photos.resolve()
     verify({name: photos / name for name in manifest["photos"]}, manifest["photos"])
     assets = {name: args.assets / name for name in manifest["assets"]}
+    if args.dense_cloud is not None:
+        del assets[DENSE_ASSET]
+        try:
+            dense = validate_dense(args.dense_cloud)
+        except (OSError, ValueError) as error:
+            parser.error(f"Invalid --dense-cloud: {error}")
     verify(assets, manifest["assets"])
-    print(f"Verified {len(manifest['photos'])} photos and {len(assets)} assets.", flush=True)
+    print(f"Verified {len(manifest['photos'])} photos and {len(assets)} archived assets.", flush=True)
+    if args.dense_cloud is not None:
+        print(f"Verified alternate cloud: {dense['vertices']} vertices, SHA-256 {dense['sha256']}",
+              flush=True)
+        assets[DENSE_ASSET] = args.dense_cloud
     if args.run_dir is None:
         return
 
@@ -63,6 +113,9 @@ def main():
         shutil.copyfile(source, target)
     shutil.copyfile(PROJECT / "work/gs_view_template.html",
                     run_dir / "work/gs_view_template.html")
+    if args.dense_cloud is not None:
+        (run_dir / "work/dense-input.json").write_text(
+            json.dumps(dense, indent=2) + "\n", encoding="utf-8")
 
     def run(script, *params):
         log = run_dir / "work" / (Path(script).stem + ".log")

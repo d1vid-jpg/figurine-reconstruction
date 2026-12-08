@@ -1,4 +1,4 @@
-"""Rebuild the joint reconstruction from all 137 original photographs."""
+"""Rebuild the joint reconstruction or reuse the archived camera poses."""
 
 import argparse
 import json
@@ -13,6 +13,10 @@ from reproduce import verify
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
+POSES = "outputs/figurine-joint-poses.csv"
+DENSE_SIZE = 1200
+DENSE_OPTIONS = ("--max-size", DENSE_SIZE, "--neighbors", 4, "--disparities", 256,
+                 "--stride", 2, "--support", 2)
 
 
 def stage_photos(photos, assets, work, groups):
@@ -61,7 +65,7 @@ def stage_photos(photos, assets, work, groups):
     return generated
 
 
-def run(photos, assets, output, groups, threads):
+def run(photos, assets, output, groups, threads, archived_poses=False):
     import cv2
     import numpy as np
     import open3d as o3d
@@ -84,26 +88,40 @@ def run(photos, assets, output, groups, threads):
     generated = stage_photos(photos, assets, work, groups)
     print(f"Prepared {len(groups)} photos in four groups, with {generated} generated masks.",
           flush=True)
-    stage("sparse", "reconstruct.py", "--work", work, "sparse",
-          "--max-size", 2400, "--threads", threads, "--seed", 207,
-          "--sift-first-octave", -1, "--sift-peak-threshold", .002, "--low-overlap")
+    if archived_poses:
+        from archived_views import projection_inputs
 
-    candidates = []
-    for model_dir in sorted((work / "sparse").iterdir()):
-        if (model_dir / "images.bin").is_file():
-            model = pycolmap.Reconstruction(model_dir)
-            candidates.append((model.num_reg_images(), model.num_points3D(), int(model_dir.name)))
-    registered, sparse_points, index = max(candidates)
-    model = pycolmap.Reconstruction(work / "sparse" / str(index))
-    model.update_point_3d_errors()
-    error = model.compute_mean_reprojection_error()
-    if registered < 5 or sparse_points < 100 or not np.isfinite(error):
-        raise RuntimeError("The selected sparse model did not pass validation.")
+        prepared = output / "stereo_input"
+        count = projection_inputs(work, assets / POSES, groups, prepared, DENSE_SIZE)
+        pose_summary = {"pose_source": "archived", "registered": len(groups),
+                        "camera_groups": count}
+        dense = output / "dense.ply"
+        stage("dense", "dense.py", prepared, dense, *DENSE_OPTIONS)
+    else:
+        stage("sparse", "reconstruct.py", "--work", work, "sparse",
+              "--max-size", 2400, "--threads", threads, "--seed", 207,
+              "--sift-first-octave", -1, "--sift-peak-threshold", .002, "--low-overlap")
 
-    dense = work / f"opencv_{index}_1200" / "figurine_stride2_support2.ply"
-    stage("dense", "reconstruct.py", "--work", work, "dense", "--model", index,
-          "--max-size", 1200, "--neighbors", 4, "--disparities", 256,
-          "--stride", 2, "--support", 2)
+        candidates = []
+        for model_dir in sorted((work / "sparse").iterdir()):
+            if (model_dir / "images.bin").is_file():
+                model = pycolmap.Reconstruction(model_dir)
+                candidates.append((model.num_reg_images(), model.num_points3D(), int(model_dir.name)))
+        registered, sparse_points, index = max(candidates)
+        model = pycolmap.Reconstruction(work / "sparse" / str(index))
+        model.update_point_3d_errors()
+        error = model.compute_mean_reprojection_error()
+        if registered < 5 or sparse_points < 100 or not np.isfinite(error):
+            raise RuntimeError("The selected sparse model did not pass validation.")
+
+        dense = work / f"opencv_{index}_{DENSE_SIZE}" / "figurine_stride2_support2.ply"
+        stage("dense", "reconstruct.py", "--work", work, "dense", "--model", index,
+              *DENSE_OPTIONS)
+        pose_summary = {
+            "pose_source": "recomputed", "model_index": index, "registered": registered,
+            "camera_groups": model.num_cameras(), "sparse_points": sparse_points,
+            "mean_reprojection_error_px": error,
+        }
     cloud = o3d.io.read_point_cloud(str(dense))
     if (len(cloud.points) < 1000 or not cloud.has_colors()
             or not np.isfinite(np.asarray(cloud.points)).all()):
@@ -117,9 +135,7 @@ def run(photos, assets, output, groups, threads):
         raise RuntimeError("The surface mesh did not pass validation.")
 
     summary = {
-        "input_photos": len(groups), "generated_masks": generated, "model_index": index,
-        "registered": registered, "camera_groups": model.num_cameras(),
-        "sparse_points": sparse_points, "mean_reprojection_error_px": error,
+        "input_photos": len(groups), "generated_masks": generated, **pose_summary,
         "dense_points": len(cloud.points), "mesh_vertices": len(mesh.vertices),
         "mesh_faces": len(mesh.triangles), "dense_file": dense.relative_to(output).as_posix(),
         "versions": {"opencv": cv2.__version__, "numpy": np.__version__,
@@ -136,21 +152,26 @@ def main():
     parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--run-dir", type=Path, help="New directory. Omit to verify inputs only.")
     parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--archived-poses", action="store_true",
+                        help="Build dense points and mesh from the archived 119 camera poses.")
     args = parser.parse_args()
     if args.threads < 1:
         parser.error("--threads must be positive")
     joint = json.loads((HERE / "joint-inputs.json").read_text(encoding="utf-8"))
-    verify({name: args.photos / name for name in joint["photos"]}, joint["photos"])
-    assets = json.loads((HERE / "input-sha256.json").read_text(encoding="utf-8"))["assets"]
-    required = ("outputs/figurine-masks.zip", "work/u2netp.onnx")
-    verify({name: args.assets / name for name in required}, assets)
-    print(f"Verified {len(joint['photos'])} original JPEGs, mask archive and ONNX weights.",
-          flush=True)
+    archive = json.loads((HERE / "input-sha256.json").read_text(encoding="utf-8"))
+    hashes = archive["photos"] if args.archived_poses else joint["photos"]
+    groups = {name: joint["camera_groups"][name] for name in hashes}
+    verify({name: args.photos / name for name in hashes}, hashes)
+    required = ["outputs/figurine-masks.zip", "work/u2netp.onnx"]
+    if args.archived_poses:
+        required.append(POSES)
+    verify({name: args.assets / name for name in required}, archive["assets"])
+    print(f"Verified {len(hashes)} original JPEGs and {len(required)} input assets.", flush=True)
     if args.run_dir is not None:
         if args.run_dir.exists():
             parser.error("Choose a new --run-dir")
         run(args.photos.resolve(), args.assets.resolve(), args.run_dir.resolve(),
-            joint["camera_groups"], args.threads)
+            groups, args.threads, args.archived_poses)
 
 
 if __name__ == "__main__":

@@ -44,3 +44,4 @@ python $entry --photos "$inputs\photos" --assets "$inputs" --run-dir .\runs\figu
 - `IMG20261128155344.jpg`
 
 运行目录下的 `outputs/` 保存三组 PLY、预览图与可直接打开的 HTML 查看器。`work/` 保存阶段日志、训练检查点和 PSNR。程序会核对每个 PLY 的顶点数据长度，并逐帧解码 HTML 查看器中的图像进行校验。GPU 并行计算和驱动差异可能造成数值差异。仓库随附的公开模型按原有 SHA-256 单独校验。
+可从 119 组归档相机位姿[重新计算稠密点云并用它初始化训练](JOINT.md#用归档位姿重建-119-个视角)。
