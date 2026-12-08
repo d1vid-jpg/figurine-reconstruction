@@ -17,6 +17,10 @@ POSES = "outputs/figurine-joint-poses.csv"
 DENSE_SIZE = 1200
 DENSE_OPTIONS = ("--max-size", DENSE_SIZE, "--neighbors", 4, "--disparities", 256,
                  "--stride", 2, "--support", 2)
+PRECISION_SIZE = 1600
+PRECISION_OPTIONS = ("--max-size", PRECISION_SIZE, "--neighbors", 6, "--disparities", 320,
+                     "--stride", 2, "--support", 2, "--lr-error", 1.0, "--voxel-scale", .02,
+                     "--silhouette-max-outside", .25)
 
 
 def stage_photos(photos, assets, work, groups):
@@ -65,7 +69,7 @@ def stage_photos(photos, assets, work, groups):
     return generated
 
 
-def run(photos, assets, output, groups, threads, archived_poses=False):
+def run(photos, assets, output, groups, threads, archived_poses=False, precision=False):
     import cv2
     import numpy as np
     import open3d as o3d
@@ -92,11 +96,13 @@ def run(photos, assets, output, groups, threads, archived_poses=False):
         from archived_views import projection_inputs
 
         prepared = output / "stereo_input"
-        count = projection_inputs(work, assets / POSES, groups, prepared, DENSE_SIZE)
+        max_size = PRECISION_SIZE if precision else DENSE_SIZE
+        options = PRECISION_OPTIONS if precision else DENSE_OPTIONS
+        count = projection_inputs(work, assets / POSES, groups, prepared, max_size)
         pose_summary = {"pose_source": "archived", "registered": len(groups),
                         "camera_groups": count}
         dense = output / "dense.ply"
-        stage("dense", "dense.py", prepared, dense, *DENSE_OPTIONS)
+        stage("dense", "dense.py", prepared, dense, *options)
     else:
         stage("sparse", "reconstruct.py", "--work", work, "sparse",
               "--max-size", 2400, "--threads", threads, "--seed", 207,
@@ -136,6 +142,7 @@ def run(photos, assets, output, groups, threads, archived_poses=False):
 
     summary = {
         "input_photos": len(groups), "generated_masks": generated, **pose_summary,
+        "dense_profile": "precision" if precision else "standard",
         "dense_points": len(cloud.points), "mesh_vertices": len(mesh.vertices),
         "mesh_faces": len(mesh.triangles), "dense_file": dense.relative_to(output).as_posix(),
         "versions": {"opencv": cv2.__version__, "numpy": np.__version__,
@@ -154,7 +161,11 @@ def main():
     parser.add_argument("--threads", type=int, default=8)
     parser.add_argument("--archived-poses", action="store_true",
                         help="Build dense points and mesh from the archived 119 camera poses.")
+    parser.add_argument("--precision", action="store_true",
+                        help="Use the higher-precision dense profile with archived poses.")
     args = parser.parse_args()
+    if args.precision and not args.archived_poses:
+        parser.error("--precision requires --archived-poses")
     if args.threads < 1:
         parser.error("--threads must be positive")
     joint = json.loads((HERE / "joint-inputs.json").read_text(encoding="utf-8"))
@@ -171,7 +182,7 @@ def main():
         if args.run_dir.exists():
             parser.error("Choose a new --run-dir")
         run(args.photos.resolve(), args.assets.resolve(), args.run_dir.resolve(),
-            groups, args.threads, args.archived_poses)
+            groups, args.threads, args.archived_poses, args.precision)
 
 
 if __name__ == "__main__":

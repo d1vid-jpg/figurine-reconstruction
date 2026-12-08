@@ -186,6 +186,32 @@ def fuse(chunks, voxel, support):
     return means(xyz)[keep], np.rint(means(rgb)[keep]).astype(np.uint8)
 
 
+def silhouette_keep(cameras, xyz, max_outside):
+    """Reject points that project outside the foreground in too many visible views."""
+    visible = np.zeros(len(xyz), dtype=np.int32)
+    inside = np.zeros_like(visible)
+    for camera in cameras:
+        image = read_png(camera.path)
+        if image.ndim != 3 or image.shape[2] != 4:
+            raise ValueError(f"Silhouette filtering needs an RGBA view: {camera.path}")
+        h, w = image.shape[:2]
+        radius = max(1, round(max(h, w) / 300))
+        width = 2 * radius + 1
+        kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, (width, width))
+        mask = cv.dilate(image[:, :, 3], kernel)
+        camera_xyz = xyz @ camera.r.T + camera.t
+        front = np.flatnonzero(camera_xyz[:, 2] > 1e-9)
+        projected = camera_xyz[front] @ camera.k.T
+        pixels = projected[:, :2] / projected[:, 2, None]
+        u, v = pixels.T
+        in_frame = (u >= -.5) & (u < w - .5) & (v >= -.5) & (v < h - .5)
+        indices = front[in_frame]
+        x, y = np.floor(pixels[in_frame] + .5).astype(int).T
+        visible[indices] += 1
+        inside[indices] += mask[y, x] > 0
+    return (inside >= min(5, len(cameras))) & (visible - inside <= max_outside * visible)
+
+
 def write_ply(path, xyz, rgb):
     vertices = np.empty(len(xyz), dtype=[
         ("x", "<f4"), ("y", "<f4"), ("z", "<f4"),
@@ -259,7 +285,13 @@ def run(args):
             chunks.append((xyz, rgb))
     if not chunks:
         raise ValueError("No valid points. Check the masks, camera poses and disparity range.")
-    xyz, rgb = fuse(chunks, args.voxel if args.voxel else 0.03 * baseline, args.support)
+    voxel = args.voxel or getattr(args, "voxel_scale", .03) * baseline
+    xyz, rgb = fuse(chunks, voxel, args.support)
+    max_outside = getattr(args, "silhouette_max_outside", None)
+    if max_outside is not None and len(xyz):
+        keep = silhouette_keep(cameras, xyz, max_outside)
+        print(f"Silhouette consistency kept {keep.sum():,}/{len(xyz):,} points", flush=True)
+        xyz, rgb = xyz[keep], rgb[keep]
     if not len(xyz):
         raise ValueError("No points survived fusion. Try --support 1 or a larger --voxel.")
     write_ply(args.output, xyz, rgb)
@@ -280,7 +312,18 @@ def main():
     cli.add_argument("--lr-error", type=float, default=1.5, help="left-right tolerance in pixels")
     cli.add_argument("--voxel", type=float, default=0.0, help="cell size in SfM units; 0 = auto")
     cli.add_argument("--support", type=int, default=1, help="min distinct stereo pairs per voxel")
+    cli.add_argument("--voxel-scale", type=float, default=.03,
+                     help="automatic voxel size as a fraction of the typical camera baseline")
+    cli.add_argument("--silhouette-max-outside", type=float,
+                     help="maximum fraction of visible RGBA silhouettes a point may fall outside")
     args = cli.parse_args()
+    if not math.isfinite(args.voxel_scale) or args.voxel_scale <= 0:
+        cli.error("--voxel-scale must be a finite positive number")
+    if args.silhouette_max_outside is not None:
+        if not 0 <= args.silhouette_max_outside < 1:
+            cli.error("--silhouette-max-outside must be in [0, 1)")
+        if args.mask_dir is not None or args.allow_unmasked:
+            cli.error("--silhouette-max-outside requires embedded RGBA masks")
     if (args.max_size < 128 or args.neighbors < 1 or args.disparities < 16
             or args.disparities % 16 or args.block < 3 or not args.block % 2
             or min(args.stride, args.support) < 1 or args.lr_error < 0 or args.voxel < 0):

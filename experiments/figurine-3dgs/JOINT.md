@@ -62,3 +62,23 @@ python .\experiments\figurine-3dgs\reproduce.py --photos "$inputs\photos" --asse
 `--smoke` 每阶段训练两步并各输出一张预览。去掉它即运行完整训练。替代点云需要使用归档相机的坐标系，并通过二进制 XYZ/RGB 格式及坐标校验。训练目录的 `work/dense-input.json` 记录点数与 SHA-256。省略 `--dense-cloud` 时使用归档点云并按原清单校验。
 
 本机已用重建点云完成普通、高清和自适应三个版本的短程训练与预览导出。
+
+### 高精度配置
+
+在归档位姿模式加 `--precision`，使用 1,600 px 图像、每视角 6 个匹配邻居、320 的视差搜索宽度和 1 px 左右一致性容差。融合体素边长为典型相机基线的 2%，每个体素仍需要至少两对图像支持。融合后将点投影回原视角，保留至少落入 5 张前景轮廓、且落在轮廓外的次数不超过可见视角数 25% 的点。轮廓按图像尺寸略微扩张，以容纳边界误差。
+
+```powershell
+python $entry --archived-poses --precision --photos "$inputs\photos" --assets "$inputs" --run-dir .\runs\joint-precision
+python .\experiments\figurine-3dgs\compare_dense.py .\runs\joint-precision\dense.ply "$inputs\outputs\figurine-joint-dense.ply"
+```
+
+| 对照指标 | 标准配置 | 高精度配置 |
+|---|---:|---:|
+| 稠密点数 | 21,164 | 32,415 |
+| 0.5% 尺度阈值下的双向 F-score | 64.4% | 68.1% |
+| 1% 尺度阈值下的新点近邻比例 | 84.3% | 89.3% |
+| 1% 尺度阈值下的历史点覆盖比例 | 80.4% | 81.7% |
+| 1% 尺度阈值下的双向 F-score | 82.3% | 85.3% |
+| 新点到历史点云距离的第 95 百分位 | 2.30% | 1.56% |
+
+尺度取历史点云各轴第 2 至第 98 百分位边界的对角线。F-score 是两个方向的近邻比例的调和平均。该比较衡量与历史点云的几何一致性，使用归档相机的坐标系。
